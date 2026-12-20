@@ -1203,8 +1203,8 @@ bool DungeonLead::WatchSessionLiveness(PlayerbotAI* botAI, DungeonLeadState& st,
         // said only to a real player who owns the session: a masterless bot (AutoBot Canary) must not
         // speak aloud
         if (requestedByPlayer)
-            botAI->TellMasterNoFacing(fightStalled ? "Dungeon lead: this fight is not getting anywhere, stopping - the lead is yours"
-                                                   : "Dungeon lead: no progress for a while, stopping - the lead is yours");
+            botAI->TellMasterNoFacing(fightStalled ? "这波怪打不动了，先停一下，队长还你"
+                                                   : "半天没进展了，先停一下，队长还你");
         Stop(botAI, /*giveLeaderBack*/ true);
         return false;
     }
@@ -2949,7 +2949,7 @@ void DungeonLead::RunDeferredRequests()
                 ResetPositions(botAI);
                 break;
         }
-        botAI->TellMaster("Dungeon lead: OFF");
+        botAI->TellMaster("好，先不带了");
     }
 
     if (!again.empty())
@@ -3497,7 +3497,7 @@ bool DungeonLead::StartSession(PlayerbotAI* botAI, Group* group, DungeonLeadSess
              bot->GetName(), master ? master->GetName() : "canary", ToString(origin));
     DungeonLead::RecordEvent(botAI, "starting", "origin=" + std::string(ToString(origin)));
     if (master)
-        botAI->TellMaster("Dungeon lead: taking the lead...");
+        botAI->TellMaster("行，我先接手带路...");
     return true;
 }
 
@@ -3528,7 +3528,7 @@ void DungeonLead::ActivateSession(PlayerbotAI* botAI, Group* group, Player* mast
     group->SetTargetIcon(RtiTargetValue::starIndex, bot->GetGUID(), bot->GetGUID());
 
     if (master)
-        botAI->TellMaster("Dungeon lead: ON - taking the lead, the others will follow me");
+        botAI->TellMaster("好，我来当坦克带路，大家跟紧我");
     LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} START by {} origin={} in map={} instance={} (tank={})",
              bot->GetName(), master ? master->GetName() : "canary", ToString(origin), bot->GetMapId(),
              bot->GetInstanceId(), PlayerbotAI::IsTank(bot));
@@ -3723,7 +3723,7 @@ void DungeonLead::ReconcileLeadership(PlayerbotAI* botAI)
         DungeonLead::RecordEvent(botAI, "leadership_failed", "acquire " + reason);
         DungeonLead::RecordRunSummary(botAI, "leadership_not_acquired");
         if (st.origin != DungeonLeadSessionOrigin::AutoCanary)
-            botAI->TellMaster("Dungeon lead: could not take the party lead - not starting");
+            botAI->TellMaster("没拿到队长，先不开");
     }
     else
     {
@@ -4539,7 +4539,7 @@ void DungeonLead::FinishRoute(PlayerbotAI* botAI, DungeonLeadState& st, DungeonR
                                : st.mandatorySkipped ? "PARTIAL" : "complete";
         std::ostringstream out;
         if (st.skippedSteps.empty() && !hadNothingToVerify)
-            out << "Dungeon lead: route complete";
+            out << "路线走完了，打完收工！";
         else
         {
             out << "Dungeon lead: route " << outcome << " (" << st.skippedSteps.size() << " stop(s) skipped:";
@@ -4907,7 +4907,7 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
     if (st.packState == DungeonLeadKernel::PackState::Cleared && pack.Exists())
     {
         std::ostringstream out;
-        out << "Dungeon lead: " << step.boss << " is down, moving on";
+        out << "这只 Boss 过了，走下一站";
         botAI->TellMasterNoFacing(out);
         LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} step {} '{}' already dead, next", bot->GetName(), step.step, step.boss);
         DungeonLead::RecordEvent(botAI, "already_dead", step.boss);
@@ -4939,7 +4939,7 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
             if (absentPack.Exists())
                 DungeonLead::SetPackState(botAI, st, absentPack, DungeonLeadKernel::PackState::Skipped);
         }
-        botAI->TellMasterNoFacing("Dungeon lead: " + step.boss + " is not here, moving on");
+        botAI->TellMasterNoFacing("这只 Boss 没刷出来，先跳过吧");
         DungeonLead::AdvanceStep(st, /*confirmed*/ false);
         return true;
     }
@@ -5032,7 +5032,7 @@ bool DungeonLeadNextAction::Execute(Event /*event*/)
             st.arrivedTold = true;
             st.arrivedTs = getMSTime();
             std::ostringstream out;
-            out << "Dungeon lead: reached " << step.boss;
+            out << "到了，" << step.boss;
             botAI->TellMasterNoFacing(out);
             LOG_INFO("playerbots.dungeonlead", "[DungeonLead] {} reached step {} '{}'", bot->GetName(), step.step, step.boss);
             DungeonLead::RecordEvent(botAI, "reached", step.boss);
@@ -6777,7 +6777,7 @@ bool DungeonLeadStopAction::Execute(Event /*event*/)
     // terminal reason.
     DungeonLead::RecordRunSummary(botAI, "left_instance");
     DungeonLead::Stop(botAI, true);
-    botAI->TellMasterNoFacing("Dungeon lead: OFF (not in a 5-man dungeon anymore)");
+    botAI->TellMasterNoFacing("出本了，先不带了");
     return true;
 }
 
@@ -6849,13 +6849,13 @@ bool StartDungChatShortcutAction::Execute(Event event)
             if (!bot->IsInCombat() && bot->isMoving())
                 bot->StopMoving();
             DungeonLead::RecordEvent(botAI, "pause", DungeonLeadKernel::ToString(st.state));
-            botAI->TellMaster("Dungeon lead: PAUSED - staying put until 'startdungeon continue'");
+            botAI->TellMaster("我先停一下，好了跟我说");
         }
         else if (sub == "continue")
         {
             st.paused = false;
             DungeonLead::RecordEvent(botAI, "continue", DungeonLeadKernel::ToString(st.state));
-            botAI->TellMaster("Dungeon lead: resuming");
+            botAI->TellMaster("继续走");
         }
         else if (sub == "reset")
         {

@@ -200,7 +200,7 @@ namespace
                 switch (kind)
                 {
                     case DungeonLeadKernel::QueueRunEnd::Finished:
-                        SayToParty(group, nullptr, "Dungeon lead: the dungeon is done - the lead is yours and the bots leave the group in a moment. Thanks for the run!");
+                        SayToParty(group, nullptr, "打完收工！队长还你，我们先退了，谢谢队伍！");
                         break;
                     case DungeonLeadKernel::QueueRunEnd::RouteDone:
                         SayToParty(group, nullptr, "Dungeon lead: the route is done but the dungeon finder does not show the "
@@ -216,7 +216,7 @@ namespace
                 }
             }
             else if (finished)
-                SayToParty(group, nullptr, "Dungeon lead: the dungeon is done - the bots leave the group in a moment. Thanks for the run!");
+                SayToParty(group, nullptr, "打完收工！我们先退了，谢谢队伍！");
             if (!finished)
                 continue;
             Breakup b;
@@ -441,7 +441,7 @@ void DungeonLead::QueueStartTick()
                 break;
             case DungeonLeadKernel::QueueStart::NotSupported:
                 MarkHandled(group->GetGUID(), player->GetInstanceId());
-                SayToParty(group, tank, "Dungeon lead: no route for this dungeon - the party plays it the usual way");
+                SayToParty(group, tank, "这个本我不太熟路线，咱们正常推吧");
                 break;
             case DungeonLeadKernel::QueueStart::Start:
             {

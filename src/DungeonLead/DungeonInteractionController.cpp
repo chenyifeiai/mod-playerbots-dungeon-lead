@@ -217,7 +217,7 @@ void DungeonInteractionController::StartForDoor(PlayerbotAI* botAI, DungeonLeadS
     SetInteraction(botAI, st, InteractionState::Resolving,
                    "target=" + door->GetName() + " entry=" + std::to_string(door->GetEntry()) + " found=" + how +
                        " dist=" + std::to_string(int(botAI->GetBot()->GetDistance(door))));
-    botAI->TellMasterNoFacing("Dungeon lead: " + door->GetName() + " is closed - waiting for it to open");
+    botAI->TellMasterNoFacing(door->GetName() + "关着呢，等门开");
 }
 
 bool DungeonInteractionController::Update(PlayerbotAI* botAI)
@@ -276,7 +276,7 @@ bool DungeonInteractionController::Update(PlayerbotAI* botAI)
         st.bestDist = 0.f;
         st.stuckTs = 0;
         st.stuckAttempts = 0;
-        botAI->TellMasterNoFacing("Dungeon lead: the way is open, moving on");
+        botAI->TellMasterNoFacing("门开了，走吧");
         return true;
     }
     if (next != InteractionState::Failed)
