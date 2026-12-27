@@ -116,9 +116,10 @@ public:
     uint32 dungeonLeadValidationSimPlayerSeed;
     uint32 dungeonLeadValidationSimAbsenceScale;
 
-    // Autonomous Living 5-Man LFG Ecosystem (Soulcore Stage 2 - #1059 / #1062):
+    // Autonomous Living 5-Man LFG Ecosystem (Soulcore Stage 2 - #1059 / #1062 / #1080):
     bool dungeonLeadAutoEcosystemEnabled;
     uint32 dungeonLeadAutoEcosystemMaxGroups;
+    uint32 dungeonLeadAutoEcosystemMaxTotalBots;
     uint32 dungeonLeadAutoEcosystemMaxNewPerTick;
     uint32 dungeonLeadAutoEcosystemFourthHoldSeconds;
     uint32 dungeonLeadAutoEcosystemPeakBonusPct;
@@ -255,6 +256,8 @@ private:
             sConfigMgr->GetOption<bool>("AiPlayerbot.DungeonLead.AutoEcosystemEnabled", false);
         dungeonLeadAutoEcosystemMaxGroups =
             Bounded("AiPlayerbot.DungeonLead.AutoEcosystemMaxGroups", 75, 0, 250);
+        dungeonLeadAutoEcosystemMaxTotalBots =
+            Bounded("AiPlayerbot.DungeonLead.AutoEcosystemMaxTotalBots", 420, 20, 1500);
         dungeonLeadAutoEcosystemMaxNewPerTick =
             Bounded("AiPlayerbot.DungeonLead.AutoEcosystemMaxNewPerTick", 2, 1, 10);
         dungeonLeadAutoEcosystemFourthHoldSeconds =

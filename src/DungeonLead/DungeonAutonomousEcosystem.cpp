@@ -55,6 +55,7 @@ namespace
     constexpr uint32 kEcosystemTickMs = 10000;
     constexpr uint32 kEconomyReportMs = 5 * MINUTE * IN_MILLISECONDS;
     constexpr uint32 kOrphanBotDungeonGraceMs = 90 * IN_MILLISECONDS;
+    constexpr uint32 kStaleLfgQueueTimeoutMs = 240 * IN_MILLISECONDS;
     constexpr size_t kDiffWindowSize = 256;
 
     bool IsCityOrPvpReserved(uint32 guidLow)
@@ -188,11 +189,17 @@ namespace
         return g_activeAutoInstances.count(instanceId) != 0;
     }
 
-    // Thread-safe economy counters
+    // Thread-safe economy & guardrail telemetry counters (#1080)
     std::atomic<int64_t> g_winCopper{0};
     std::atomic<uint64_t> g_winItems{0};
     std::atomic<uint32_t> g_winRunsCompleted{0};
     std::atomic<uint32_t> g_winRunsTimedOut{0};
+    std::atomic<uint32_t> g_winFifthFilled{0};
+    std::atomic<uint32_t> g_winFifthPreemptedByHuman{0};
+    std::atomic<uint32_t> g_winRealMatches{0};
+    std::atomic<uint32_t> g_winReal4eq1Hits{0};
+    std::atomic<uint32_t> g_winOrphanGroupsSwept{0};
+    std::atomic<uint32_t> g_winStaleQueuesSwept{0};
 
     // Thread-safe scheduled post-run exits (scheduled from world or map thread, executed on world thread)
     struct ScheduledGroupExit
@@ -208,6 +215,7 @@ namespace
     struct PendingFifthCompletion
     {
         ObjectGuid botGuid;
+        std::array<ObjectGuid, 4> seededPeers{};
         uint32 lfgId = 0;
         uint32 roleMask = 0;
         uint32 dueTs = 0;
@@ -216,6 +224,8 @@ namespace
 
     // Orphan pure-bot dungeon group tracker (world thread only): groupCounter -> firstUnledSeenTs
     std::unordered_map<uint32, uint32> g_orphanGroupSince;
+    // Stale LFG queue watchdog (world thread only): botGuidCounter -> firstNonDungeonLfgSeenTs (#1080 Guardrail 4)
+    std::unordered_map<uint32, uint32> g_lfgQueuedSince;
 
     // Real-player LFG wait latency tracker (world thread only): playerGuid -> queueStartTs
     struct RealQueueWatch
@@ -242,6 +252,8 @@ namespace
         if (DungeonLead::IsSimulatedPlayer(bot))
             return false;
         if (!sRandomPlayerbotMgr.IsRandomBot(bot))
+            return false;
+        if (!bot->GetSession() || !sPlayerbotAIConfig.IsInRandomAccountList(bot->GetSession()->GetAccountId()))
             return false;
         if (IsCityOrPvpReserved(bot->GetGUID().GetCounter()))
             return false;
@@ -371,7 +383,50 @@ namespace
         }
 
         for (ObjectGuid const& gg : toExit)
+        {
+            ++g_winOrphanGroupsSwept;
+            LOG_INFO("playerbots.dungeonlead",
+                     "[DungeonLead][AutoEcosystem][OrphanSweep] sweeping unled pure-bot 5-man group guid={}",
+                     gg.GetCounter());
             DungeonLead::ScheduleAutonomousGroupExit(gg, 0, false);
+        }
+
+        // Guardrail 4 (#1080): sweep any random bot stuck in non-dungeon LFG queue/rolecheck/proposal >= 240s
+        // so PlayerbotAI::AllowActive LFG keep-awake can never pin a stalled bot active indefinitely.
+        std::unordered_set<uint32> seenQueuedBots;
+        for (auto const& [guid, bot] : sRandomPlayerbotMgr.GetAllBots())
+        {
+            if (!bot || !bot->IsInWorld() || !bot->GetSession())
+                continue;
+            if (!sPlayerbotAIConfig.IsInRandomAccountList(bot->GetSession()->GetAccountId()))
+                continue;
+            lfg::LfgState const st = sLFGMgr->GetState(bot->GetGUID());
+            if (st == lfg::LFG_STATE_NONE || st == lfg::LFG_STATE_DUNGEON || st == lfg::LFG_STATE_FINISHED_DUNGEON)
+                continue;
+            if (Group* grp = bot->GetGroup(); grp && GroupHasRealHuman(grp))
+                continue;
+
+            uint32 const bLow = bot->GetGUID().GetCounter();
+            seenQueuedBots.insert(bLow);
+            auto [it, ins] = g_lfgQueuedSince.emplace(bLow, now);
+            if (!ins && getMSTimeDiff(it->second, now) >= kStaleLfgQueueTimeoutMs)
+            {
+                g_lfgQueuedSince.erase(it);
+                WorldPacket* lv = new WorldPacket(CMSG_LFG_LEAVE);
+                bot->GetSession()->QueuePacket(lv);
+                ++g_winStaleQueuesSwept;
+                LOG_INFO("playerbots.dungeonlead",
+                         "[DungeonLead][AutoEcosystem][StaleLFGSweep] cleared stalled LFG state={} for bot={} after {}s",
+                         uint32(st), bot->GetName(), kStaleLfgQueueTimeoutMs / IN_MILLISECONDS);
+            }
+        }
+        for (auto it = g_lfgQueuedSince.begin(); it != g_lfgQueuedSince.end();)
+        {
+            if (!seenQueuedBots.count(it->first))
+                it = g_lfgQueuedSince.erase(it);
+            else
+                ++it;
+        }
     }
 
     void RefreshActiveAutoInstanceSet(std::unordered_map<uint32, uint32>& activeCountByLfg,
@@ -435,9 +490,13 @@ namespace
             {
                 w.reportedPop = true;
                 uint32 const waitedMs = getMSTimeDiff(w.queuedSinceTs, now);
+                bool const instant4eq1Hit = (waitedMs <= 8000) || (w.lastHelperSeedTs == 0);
+                ++g_winRealMatches;
+                if (instant4eq1Hit)
+                    ++g_winReal4eq1Hits;
                 LOG_INFO("playerbots.dungeonlead",
-                         "[DungeonLead][AutoEcosystem][RealPlayerLFG] player={} lv={} matched state={} waited_ms={}",
-                         p->GetName(), p->GetLevel(), uint32(st), waitedMs);
+                         "[DungeonLead][AutoEcosystem][RealPlayerLFG] player={} lv={} matched state={} waited_ms={} hit_4eq1={}",
+                         p->GetName(), p->GetLevel(), uint32(st), waitedMs, instant4eq1Hit);
                 continue;
             }
 
@@ -538,13 +597,69 @@ namespace
                 ++it;
                 continue;
             }
+
+            // Check if the 4=1 queue already popped into Proposal/Dungeon (e.g. a real player or solo queue filled the 5th slot!)
+            bool peersAlreadyMatched = false;
+            for (ObjectGuid const& peerGuid : it->seededPeers)
+            {
+                if (peerGuid.IsEmpty())
+                    continue;
+                lfg::LfgState const pst = sLFGMgr->GetState(peerGuid);
+                if (pst == lfg::LFG_STATE_PROPOSAL || pst == lfg::LFG_STATE_DUNGEON)
+                {
+                    peersAlreadyMatched = true;
+                    break;
+                }
+            }
+
+            if (peersAlreadyMatched)
+            {
+                ++g_winFifthPreemptedByHuman;
+                LOG_INFO("playerbots.dungeonlead",
+                         "[DungeonLead][AutoEcosystem][4eq1] pending 4=1 for lfg={} missing_role={} already matched before 5th bot needed",
+                         it->lfgId, it->roleMask);
+                it = g_pendingFifths.erase(it);
+                continue;
+            }
+
             Player* bot = ObjectAccessor::FindPlayer(it->botGuid);
             if (bot && IsEligibleSoloLfgBot(bot))
             {
                 if (PlayerbotAI* ai = GET_PLAYERBOT_AI(bot))
+                {
                     DungeonLead::QueueBotForLfg(ai, bot, it->lfgId, it->roleMask);
+                    ++g_winFifthFilled;
+                    LOG_DEBUG("playerbots.dungeonlead",
+                              "[DungeonLead][AutoEcosystem][4eq1] 35s hold expired -> queued 5th bot={} role={} for lfg={}",
+                              bot->GetName(), it->roleMask, it->lfgId);
+                }
             }
             it = g_pendingFifths.erase(it);
+        }
+    }
+
+    void CountEcosystemHeadcount(uint32& outDungeonBots, uint32& outQueuedLfgBots)
+    {
+        outDungeonBots = 0;
+        outQueuedLfgBots = 0;
+        for (auto const& [guid, bot] : sRandomPlayerbotMgr.GetAllBots())
+        {
+            if (!bot || !bot->IsInWorld() || !bot->GetSession())
+                continue;
+            if (!sPlayerbotAIConfig.IsInRandomAccountList(bot->GetSession()->GetAccountId()))
+                continue;
+            if (DungeonLead::InFiveMan(bot))
+            {
+                if (Group* grp = bot->GetGroup(); grp && GroupHasRealHuman(grp))
+                    continue;
+                ++outDungeonBots;
+            }
+            else
+            {
+                lfg::LfgState const st = sLFGMgr->GetState(bot->GetGUID());
+                if (st != lfg::LFG_STATE_NONE && st != lfg::LFG_STATE_FINISHED_DUNGEON)
+                    ++outQueuedLfgBots;
+            }
         }
     }
 }
@@ -575,6 +690,27 @@ uint32 DungeonLead::EffectiveAutoEcosystemTargetGroups()
         return std::min<uint32>(250, (base * (100 + peakPct)) / 100);
     if (hr >= 2 && hr <= 7)
         return std::max<uint32>(10, (base * 75) / 100);
+    return base;
+}
+
+uint32 DungeonLead::EffectiveAutoEcosystemTargetBots()
+{
+    uint32 const base = sDungeonLeadConfig.dungeonLeadAutoEcosystemMaxTotalBots;
+    if (!base)
+        return 0;
+    std::time_t const t = std::time(nullptr);
+    struct tm tmLocal {};
+#if defined(_WIN32)
+    localtime_s(&tmLocal, &t);
+#else
+    localtime_r(&t, &tmLocal);
+#endif
+    int const hr = tmLocal.tm_hour;
+    uint32 const peakPct = sDungeonLeadConfig.dungeonLeadAutoEcosystemPeakBonusPct;
+    if (hr >= 19 && hr <= 23)
+        return std::min<uint32>(1500, (base * (100 + peakPct)) / 100);
+    if (hr >= 2 && hr <= 7)
+        return std::max<uint32>(50, (base * 75) / 100);
     return base;
 }
 
@@ -632,11 +768,13 @@ void DungeonLead::AutonomousEcosystemTick()
         bool const hasCityLock = false;
 #endif
         LOG_INFO("playerbots",
-                 "[DungeonLead][AutoEcosystem] initialized enabled={} target_groups={} hold_4eq1_s={} "
-                 "max_load1m={:.1f} max_p95_diff_ms={} city_life_reservation_lock={}",
+                 "[DungeonLead][AutoEcosystem] initialized enabled={} target_groups={} max_total_bots={} hold_4eq1_s={} "
+                 "gold_scale_pct={} max_load1m={:.1f} max_p95_diff_ms={} city_life_reservation_lock={}",
                  sDungeonLeadConfig.dungeonLeadAutoEcosystemEnabled,
                  sDungeonLeadConfig.dungeonLeadAutoEcosystemMaxGroups,
+                 sDungeonLeadConfig.dungeonLeadAutoEcosystemMaxTotalBots,
                  sDungeonLeadConfig.dungeonLeadAutoEcosystemFourthHoldSeconds,
+                 sDungeonLeadConfig.dungeonLeadAutoEcosystemGoldScalePct,
                  sDungeonLeadConfig.dungeonLeadAutoEcosystemMaxLoad1m,
                  sDungeonLeadConfig.dungeonLeadAutoEcosystemMaxP95DiffMs,
                  hasCityLock);
@@ -660,11 +798,18 @@ void DungeonLead::AutonomousEcosystemTick()
     RefreshActiveAutoInstanceSet(activeByLfg, activeByTier);
     uint32 const activeTotal = DungeonLead::ActiveCanaryCount();
 
+    uint32 activeDungeonBots = 0;
+    uint32 queuedLfgBots = 0;
+    CountEcosystemHeadcount(activeDungeonBots, queuedLfgBots);
+    uint32 const totalEcoBots = activeDungeonBots + queuedLfgBots + static_cast<uint32>(g_pendingFifths.size());
+    float const load1m = ReadLinuxLoad1m();
+    uint32 const p95Diff = ComputeP95DiffMs();
+
     // 2) Always prioritize real human LFG queues & log their match wait latency
     if (sPlayerbotAIConfig.RandomBotJoinLfg)
         PrioritizeRealPlayerQueues(now);
 
-    // 3) 5-minute economy & health ledger
+    // 3) 5-minute economy & health ledger (#1080 full headcount + 4=1 hit-rate + sweep & load/p95 telemetry)
     if (getMSTimeDiff(s_lastEconReportTs, now) >= kEconomyReportMs)
     {
         s_lastEconReportTs = now;
@@ -672,11 +817,21 @@ void DungeonLead::AutonomousEcosystemTick()
         uint64_t const items = g_winItems.exchange(0, std::memory_order_relaxed);
         uint32 const doneRuns = g_winRunsCompleted.exchange(0, std::memory_order_relaxed);
         uint32 const timeoutRuns = g_winRunsTimedOut.exchange(0, std::memory_order_relaxed);
+        uint32 const fifthFilled = g_winFifthFilled.exchange(0, std::memory_order_relaxed);
+        uint32 const fifthPreempted = g_winFifthPreemptedByHuman.exchange(0, std::memory_order_relaxed);
+        uint32 const realMatches = g_winRealMatches.exchange(0, std::memory_order_relaxed);
+        uint32 const real4eq1Hits = g_winReal4eq1Hits.exchange(0, std::memory_order_relaxed);
+        uint32 const orphansSwept = g_winOrphanGroupsSwept.exchange(0, std::memory_order_relaxed);
+        uint32 const staleQueuesSwept = g_winStaleQueuesSwept.exchange(0, std::memory_order_relaxed);
         LOG_INFO("playerbots.dungeonlead",
-                 "[DungeonLead][AutoEcosystem][Economy] window_s=300 active_groups={} pending_4eq1={} "
-                 "runs_completed={} runs_stopped={} gold_g={:.2f} items_looted={} circuit_open={}",
-                 activeTotal, g_pendingFifths.size(), doneRuns, timeoutRuns,
-                 double(copper) / 10000.0, items, g_circuitOpen);
+                 "[DungeonLead][AutoEcosystem][Economy] window_s=300 active_groups={} active_bots={} queued_lfg_bots={} "
+                 "pending_4eq1={} total_eco_bots={}/{} runs_completed={} runs_stopped={} fifth_filled={} "
+                 "fifth_preempted={} real_matches={} real_4eq1_hits={} orphans_swept={} stale_lfg_swept={} "
+                 "gold_g={:.2f} gold_scale_pct={} items_looted={} load1m={:.2f} p95_diff_ms={} circuit_open={}",
+                 activeTotal, activeDungeonBots, queuedLfgBots, g_pendingFifths.size(), totalEcoBots,
+                 DungeonLead::EffectiveAutoEcosystemTargetBots(), doneRuns, timeoutRuns, fifthFilled, fifthPreempted,
+                 realMatches, real4eq1Hits, orphansSwept, staleQueuesSwept, double(copper) / 10000.0,
+                 sDungeonLeadConfig.dungeonLeadAutoEcosystemGoldScalePct, items, load1m, p95Diff, g_circuitOpen);
     }
 
     if (!sDungeonLeadConfig.dungeonLeadAutoEcosystemEnabled)
@@ -690,8 +845,6 @@ void DungeonLead::AutonomousEcosystemTick()
         return;
 
     // 5) Load / world-diff circuit breaker with 85% hysteresis
-    float const load1m = ReadLinuxLoad1m();
-    uint32 const p95Diff = ComputeP95DiffMs();
     float const maxLoad = sDungeonLeadConfig.dungeonLeadAutoEcosystemMaxLoad1m;
     uint32 const maxDiff = sDungeonLeadConfig.dungeonLeadAutoEcosystemMaxP95DiffMs;
 
@@ -722,8 +875,9 @@ void DungeonLead::AutonomousEcosystemTick()
         return;
 
     uint32 const targetTotal = DungeonLead::EffectiveAutoEcosystemTargetGroups();
+    uint32 const targetTotalBots = DungeonLead::EffectiveAutoEcosystemTargetBots();
     uint32 const inFlightTotal = activeTotal + static_cast<uint32>(g_pendingFifths.size());
-    if (inFlightTotal >= targetTotal)
+    if (inFlightTotal >= targetTotal || totalEcoBots + 5 > targetTotalBots)
         return;
 
     // 6) Collect eligible unreserved solo random bots bucketed by team & role
@@ -874,17 +1028,45 @@ void DungeonLead::AutonomousEcosystemTick()
                 continue;
             }
 
-            // Decide which role is held back for 4=1 organic queue matching (40% Healer, 30% Tank, 30% DPS)
+            // Diversified 4=1 missing-role rotation (#1080 Guardrail 1: 40% Healer, 30% Tank, 30% DPS,
+            // rotating deterministically and avoiding duplicate pending (lfgId, missingRole) slots)
+            static constexpr uint8 kRolePattern[10] = {0, 1, 2, 0, 1, 2, 0, 1, 2, 0}; // 0=Heal(4), 1=Tank(3), 2=DPS(3)
+            static uint32 s_roleRotIdx = 0;
             uint32 const holdSec = sDungeonLeadConfig.dungeonLeadAutoEcosystemFourthHoldSeconds;
-            uint32 const roll = urand(1, 100);
-            BotCand const* heldMember = (roll <= 40) ? heal : (roll <= 70 ? tank : pickedDps.back());
+            BotCand const* roleChoices[3] = {heal, tank, pickedDps.back()};
+            uint8 chosenKind = kRolePattern[(s_roleRotIdx++) % 10];
+            for (uint8 probe = 0; probe < 3; ++probe)
+            {
+                uint8 const candKind = (chosenKind + probe) % 3;
+                uint32 const candRoleMask = roleChoices[candKind]->role;
+                bool dupPending = false;
+                for (PendingFifthCompletion const& pf : g_pendingFifths)
+                    if (pf.lfgId == lfgId && pf.roleMask == candRoleMask)
+                    {
+                        dupPending = true;
+                        break;
+                    }
+                if (!dupPending)
+                {
+                    chosenKind = candKind;
+                    break;
+                }
+            }
+            BotCand const* heldMember = roleChoices[chosenKind];
 
             std::vector<BotCand const*> allFive = {tank, heal, pickedDps[0], pickedDps[1], pickedDps[2]};
+            std::array<ObjectGuid, 4> peerGuids{};
+            size_t peerIdx = 0;
+            for (BotCand const* m : allFive)
+            {
+                if (holdSec > 0 && m != heldMember && peerIdx < 4)
+                    peerGuids[peerIdx++] = m->bot->GetGUID();
+            }
             for (BotCand const* m : allFive)
             {
                 if (holdSec > 0 && m == heldMember)
                 {
-                    g_pendingFifths.push_back({m->bot->GetGUID(), lfgId, m->role, now + holdSec * IN_MILLISECONDS});
+                    g_pendingFifths.push_back({m->bot->GetGUID(), peerGuids, lfgId, m->role, now + holdSec * IN_MILLISECONDS});
                 }
                 else
                 {
@@ -897,8 +1079,8 @@ void DungeonLead::AutonomousEcosystemTick()
             ++seeded;
             queuedThisAttempt = true;
             LOG_DEBUG("playerbots.dungeonlead",
-                      "[DungeonLead][AutoEcosystem] seeded 4=1 LFG party for lfg={} ({}) team={} hold_s={}",
-                      lfgId, d->Name[0], team == TEAM_ALLIANCE ? "A" : "H", holdSec);
+                      "[DungeonLead][AutoEcosystem] seeded 4=1 LFG party for lfg={} ({}) team={} missing_role={} hold_s={}",
+                      lfgId, d->Name[0], team == TEAM_ALLIANCE ? "A" : "H", heldMember->role, holdSec);
             break;
         }
 

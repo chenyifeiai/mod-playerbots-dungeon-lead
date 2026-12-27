@@ -26,8 +26,9 @@ namespace DungeonLead
     //  5) Teleports out & disbands finished/timed-out/orphaned pure-bot 5-man groups cleanly.
     void AutonomousEcosystemTick();
 
-    // Effective time-of-day scaled target concurrent group count.
+    // Effective time-of-day scaled target concurrent group count & total bot headcount budget (active + LFG queued).
     uint32 EffectiveAutoEcosystemTargetGroups();
+    uint32 EffectiveAutoEcosystemTargetBots();
 
     // Schedule a pure-bot 5-man LFG group to teleport out of the dungeon & disband after `delayMs`
     // (gives bots time to roll & equip final boss loot before leaving).

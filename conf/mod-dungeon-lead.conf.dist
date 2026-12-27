@@ -578,11 +578,26 @@ AiPlayerbot.DungeonLead.ValidationRepeat = 1
 #                     queue organically into AzerothCore's native LFGMgr across all 96 modeled routes,
 #                     leave 4=1 queues open for AutoEcosystemFourthHoldSeconds so real players match
 #                     into existing parties, run full tank-led routes, and teleport out & disband 15s
-#                     after completion). Respects CityLife/PvPLife reservations and load circuit breaker.
+#                     after completion). Respects CityLife/PvPLife reservations, total bot headcount
+#                     budget (AutoEcosystemMaxTotalBots = active dungeon bots + LFG queued bots),
+#                     and Linux loadavg / world p95_diff_ms circuit breaker.
 #        Default:     0
+#
+#    AiPlayerbot.DungeonLead.AutoEcosystemMaxTotalBots
+#        Description: Hard cap on total random bots occupied by the autonomous 5-man ecosystem
+#                     (bots currently inside 5-man dungeons + bots waiting in LFG queues / 4=1 holds).
+#                     Scales with AutoEcosystemPeakBonusPct during 19:00-23:59 and -25% during 02:00-07:59.
+#        Default:     420 (75 active 5-man groups = 375 + up to 45 queued/4=1 bots)
+#
+#    AiPlayerbot.DungeonLead.AutoEcosystemGoldScalePct
+#        Description: Percentage multiplier on pure-bot autonomous dungeon copper drops.
+#                     Round-1 policy (#1080): default 100 (100% unmodified drops, pure 300s observation
+#                     ledger in server logs, zero silent economy scaling unless explicitly tuned).
+#        Default:     100
 
 AiPlayerbot.DungeonLead.AutoEcosystemEnabled = 0
 AiPlayerbot.DungeonLead.AutoEcosystemMaxGroups = 75
+AiPlayerbot.DungeonLead.AutoEcosystemMaxTotalBots = 420
 AiPlayerbot.DungeonLead.AutoEcosystemMaxNewPerTick = 2
 AiPlayerbot.DungeonLead.AutoEcosystemFourthHoldSeconds = 35
 AiPlayerbot.DungeonLead.AutoEcosystemPeakBonusPct = 20
