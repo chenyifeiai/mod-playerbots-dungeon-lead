@@ -35,6 +35,7 @@
 #include "Random.h"
 #include "RandomPlayerbotMgr.h"
 #include "Timer.h"
+#include "UpdateTime.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
 
@@ -641,10 +642,13 @@ namespace
         }
     }
 
-    void CountEcosystemHeadcount(uint32& outDungeonBots, uint32& outQueuedLfgBots)
+    void CountEcosystemHeadcount(uint32& outDungeonBots, uint32& outQueuedLfgBots,
+                                 uint32& outBgArenaBots, uint32& outBgArenaMaps)
     {
         outDungeonBots = 0;
         outQueuedLfgBots = 0;
+        outBgArenaBots = 0;
+        std::unordered_set<uint64> bgInstances;
         for (auto itB = sRandomPlayerbotMgr.GetPlayerBotsBegin(); itB != sRandomPlayerbotMgr.GetPlayerBotsEnd(); ++itB)
         {
             Player* bot = itB->second;
@@ -652,6 +656,12 @@ namespace
                 continue;
             if (!sPlayerbotAIConfig.IsInRandomAccountList(bot->GetSession()->GetAccountId()))
                 continue;
+            if (bot->InBattleground())
+            {
+                ++outBgArenaBots;
+                bgInstances.insert((uint64(bot->GetMapId()) << 32) | uint64(bot->GetInstanceId()));
+                continue;
+            }
             if (DungeonLead::InFiveMan(bot))
             {
                 if (Group* grp = bot->GetGroup(); grp && GroupHasRealHuman(grp))
@@ -665,6 +675,7 @@ namespace
                     ++outQueuedLfgBots;
             }
         }
+        outBgArenaMaps = static_cast<uint32>(bgInstances.size());
     }
 }
 
@@ -804,7 +815,9 @@ void DungeonLead::AutonomousEcosystemTick()
 
     uint32 activeDungeonBots = 0;
     uint32 queuedLfgBots = 0;
-    CountEcosystemHeadcount(activeDungeonBots, queuedLfgBots);
+    uint32 bgArenaBots = 0;
+    uint32 bgArenaMaps = 0;
+    CountEcosystemHeadcount(activeDungeonBots, queuedLfgBots, bgArenaBots, bgArenaMaps);
     uint32 const totalEcoBots = activeDungeonBots + queuedLfgBots + static_cast<uint32>(g_pendingFifths.size());
     float const load1m = ReadLinuxLoad1m();
     uint32 const p95Diff = ComputeP95DiffMs();
@@ -813,7 +826,7 @@ void DungeonLead::AutonomousEcosystemTick()
     if (sPlayerbotAIConfig.RandomBotJoinLfg)
         PrioritizeRealPlayerQueues(now);
 
-    // 3) 5-minute economy & health ledger (#1080 full headcount + 4=1 hit-rate + sweep & load/p95 telemetry)
+    // 3) 5-minute economy & health ledger (#1080 / #1133 full headcount + BG/Arena + SmartScale feedback telemetry)
     if (getMSTimeDiff(s_lastEconReportTs, now) >= kEconomyReportMs)
     {
         s_lastEconReportTs = now;
@@ -827,15 +840,22 @@ void DungeonLead::AutonomousEcosystemTick()
         uint32 const real4eq1Hits = g_winReal4eq1Hits.exchange(0, std::memory_order_relaxed);
         uint32 const orphansSwept = g_winOrphanGroupsSwept.exchange(0, std::memory_order_relaxed);
         uint32 const staleQueuesSwept = g_winStaleQueuesSwept.exchange(0, std::memory_order_relaxed);
+        uint32 const meanDiff = sWorldUpdateTime.GetAverageUpdateTime();
+        uint32 const maxDiffWin = sWorldUpdateTime.GetMaxUpdateTimeOfCurrentTable();
+        uint32 const aloneModPct = sPlayerbotAIConfig.BotActiveAloneSmartScale
+                                       ? PlayerbotAI::AutoScaleActivity(sPlayerbotAIConfig.BotActiveAlone)
+                                       : sPlayerbotAIConfig.BotActiveAlone;
         LOG_INFO("playerbots.dungeonlead",
                  "[DungeonLead][AutoEcosystem][Economy] window_s=300 active_groups={} active_bots={} queued_lfg_bots={} "
-                 "pending_4eq1={} total_eco_bots={}/{} runs_completed={} runs_stopped={} fifth_filled={} "
-                 "fifth_preempted={} real_matches={} real_4eq1_hits={} orphans_swept={} stale_lfg_swept={} "
-                 "gold_g={:.2f} gold_scale_pct={} items_looted={} load1m={:.2f} p95_diff_ms={} circuit_open={}",
+                 "pending_4eq1={} total_eco_bots={}/{} bg_arena_maps={} bg_arena_bots={} runs_completed={} runs_stopped={} "
+                 "fifth_filled={} fifth_preempted={} real_matches={} real_4eq1_hits={} orphans_swept={} stale_lfg_swept={} "
+                 "gold_g={:.2f} gold_scale_pct={} items_looted={} load1m={:.2f} alone_mod_pct={} "
+                 "mean_diff_ms={} p95_diff_ms={} max_diff_ms={} circuit_open={}",
                  activeTotal, activeDungeonBots, queuedLfgBots, g_pendingFifths.size(), totalEcoBots,
-                 DungeonLead::EffectiveAutoEcosystemTargetBots(), doneRuns, timeoutRuns, fifthFilled, fifthPreempted,
-                 realMatches, real4eq1Hits, orphansSwept, staleQueuesSwept, double(copper) / 10000.0,
-                 sDungeonLeadConfig.dungeonLeadAutoEcosystemGoldScalePct, items, load1m, p95Diff, g_circuitOpen);
+                 DungeonLead::EffectiveAutoEcosystemTargetBots(), bgArenaMaps, bgArenaBots, doneRuns, timeoutRuns,
+                 fifthFilled, fifthPreempted, realMatches, real4eq1Hits, orphansSwept, staleQueuesSwept,
+                 double(copper) / 10000.0, sDungeonLeadConfig.dungeonLeadAutoEcosystemGoldScalePct, items, load1m,
+                 aloneModPct, meanDiff, p95Diff, maxDiffWin, g_circuitOpen);
     }
 
     if (!sDungeonLeadConfig.dungeonLeadAutoEcosystemEnabled)
