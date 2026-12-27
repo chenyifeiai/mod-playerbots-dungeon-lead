@@ -330,8 +330,9 @@ namespace
         std::unordered_set<uint32> seenGroups;
         std::vector<ObjectGuid> toExit;
 
-        for (auto const& [guid, bot] : sRandomPlayerbotMgr.GetAllBots())
+        for (auto itB = sRandomPlayerbotMgr.GetPlayerBotsBegin(); itB != sRandomPlayerbotMgr.GetPlayerBotsEnd(); ++itB)
         {
+            Player* bot = itB->second;
             if (!bot || !bot->IsInWorld() || !DungeonLead::InFiveMan(bot))
                 continue;
             Group* group = bot->GetGroup();
@@ -394,8 +395,9 @@ namespace
         // Guardrail 4 (#1080): sweep any random bot stuck in non-dungeon LFG queue/rolecheck/proposal >= 240s
         // so PlayerbotAI::AllowActive LFG keep-awake can never pin a stalled bot active indefinitely.
         std::unordered_set<uint32> seenQueuedBots;
-        for (auto const& [guid, bot] : sRandomPlayerbotMgr.GetAllBots())
+        for (auto itB = sRandomPlayerbotMgr.GetPlayerBotsBegin(); itB != sRandomPlayerbotMgr.GetPlayerBotsEnd(); ++itB)
         {
+            Player* bot = itB->second;
             if (!bot || !bot->IsInWorld() || !bot->GetSession())
                 continue;
             if (!sPlayerbotAIConfig.IsInRandomAccountList(bot->GetSession()->GetAccountId()))
@@ -538,8 +540,9 @@ namespace
 
             uint8 const pLevel = p->GetLevel();
             TeamId const pTeam = p->GetTeamId();
-            for (auto const& [bGuid, bot] : sRandomPlayerbotMgr.GetAllBots())
+            for (auto itB = sRandomPlayerbotMgr.GetPlayerBotsBegin(); itB != sRandomPlayerbotMgr.GetPlayerBotsEnd(); ++itB)
             {
+                Player* bot = itB->second;
                 if (!needTank && !needHeal && needDps == 0)
                     break;
                 if (!IsEligibleSoloLfgBot(bot) || bot->GetTeamId() != pTeam)
@@ -642,8 +645,9 @@ namespace
     {
         outDungeonBots = 0;
         outQueuedLfgBots = 0;
-        for (auto const& [guid, bot] : sRandomPlayerbotMgr.GetAllBots())
+        for (auto itB = sRandomPlayerbotMgr.GetPlayerBotsBegin(); itB != sRandomPlayerbotMgr.GetPlayerBotsEnd(); ++itB)
         {
+            Player* bot = itB->second;
             if (!bot || !bot->IsInWorld() || !bot->GetSession())
                 continue;
             if (!sPlayerbotAIConfig.IsInRandomAccountList(bot->GetSession()->GetAccountId()))
@@ -841,7 +845,7 @@ void DungeonLead::AutonomousEcosystemTick()
     FlushPendingFifthCompletions(now);
 
     // Wait until at least 40% of allowed random bots are online after server startup
-    if (sRandomPlayerbotMgr.GetAllBots().size() * 100 < sRandomPlayerbotMgr.GetMaxAllowedBotCount() * 40)
+    if (size_t(sRandomPlayerbotMgr.GetPlayerbotsCount()) * 100 < size_t(sRandomPlayerbotMgr.GetMaxAllowedBotCount()) * 40)
         return;
 
     // 5) Load / world-diff circuit breaker with 85% hysteresis
@@ -893,8 +897,9 @@ void DungeonLead::AutonomousEcosystemTick()
     for (PendingFifthCompletion const& pf : g_pendingFifths)
         reservedFifthGuids.insert(pf.botGuid);
 
-    for (auto const& [bGuid, bot] : sRandomPlayerbotMgr.GetAllBots())
+    for (auto itB = sRandomPlayerbotMgr.GetPlayerBotsBegin(); itB != sRandomPlayerbotMgr.GetPlayerBotsEnd(); ++itB)
     {
+        Player* bot = itB->second;
         if (!IsEligibleSoloLfgBot(bot) || reservedFifthGuids.count(bot->GetGUID()))
             continue;
         TeamId const t = bot->GetTeamId();
