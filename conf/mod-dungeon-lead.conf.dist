@@ -572,3 +572,20 @@ AiPlayerbot.DungeonLead.ValidationAutostart = ""
 #        Default:     1
 
 AiPlayerbot.DungeonLead.ValidationRepeat = 1
+
+#    AiPlayerbot.DungeonLead.AutoEcosystemEnabled
+#        Description: Living-server autonomous 5-man LFG ecosystem (1 = solo unreserved random bots
+#                     queue organically into AzerothCore's native LFGMgr across all 96 modeled routes,
+#                     leave 4=1 queues open for AutoEcosystemFourthHoldSeconds so real players match
+#                     into existing parties, run full tank-led routes, and teleport out & disband 15s
+#                     after completion). Respects CityLife/PvPLife reservations and load circuit breaker.
+#        Default:     0
+
+AiPlayerbot.DungeonLead.AutoEcosystemEnabled = 0
+AiPlayerbot.DungeonLead.AutoEcosystemMaxGroups = 75
+AiPlayerbot.DungeonLead.AutoEcosystemMaxNewPerTick = 2
+AiPlayerbot.DungeonLead.AutoEcosystemFourthHoldSeconds = 35
+AiPlayerbot.DungeonLead.AutoEcosystemPeakBonusPct = 20
+AiPlayerbot.DungeonLead.AutoEcosystemMaxLoad1m = 7.5
+AiPlayerbot.DungeonLead.AutoEcosystemMaxP95DiffMs = 130
+AiPlayerbot.DungeonLead.AutoEcosystemGoldScalePct = 100

@@ -7,6 +7,7 @@
  */
 
 #include "DungeonLeadCanary.h"
+#include "DungeonAutonomousEcosystem.h"
 #include "DungeonSimPlayer.h"
 #include "DungeonLeadConfig.h"
 #include "DungeonLeadActions.h"
@@ -101,9 +102,12 @@ uint32 DungeonLead::CanarySupervisorTick()
         LOG_INFO("playerbots.dungeonlead", "[DungeonLead][Canary] {} stopping - {}", bot->GetName(), reason);
         DungeonLead::RecordEvent(botAI, "canary_stop", std::string("reason=") + reason);
         DungeonLead::RecordRunSummary(botAI, std::string("canary_") + reason);  // before Stop() erases state
+        ObjectGuid const grpGuid = (group && !realPlayerJoined) ? group->GetGUID() : ObjectGuid::Empty;
         DungeonLead::Stop(botAI, /*giveLeaderBack*/ true);  // no-op leader handoff for a canary
                                                              // session - GetMaster() is null/self
                                                              // for a bot nobody is playing
+        if (!grpGuid.IsEmpty())
+            DungeonLead::ScheduleAutonomousGroupExit(grpGuid, 10000, /*completed*/ false);
         --activeCanaryCount;
     }
     return activeCanaryCount;
@@ -113,90 +117,103 @@ uint32 DungeonLead::CanarySupervisorTick()
 // see CanarySupervisorTick() above).
 void DungeonLead::MaybeStartCanary(uint32 activeCanaryCount)
 {
-    if (!sDungeonLeadConfig.dungeonLeadCanaryEnabled)
+    bool const autoEco = sDungeonLeadConfig.dungeonLeadAutoEcosystemEnabled;
+    if (!sDungeonLeadConfig.dungeonLeadCanaryEnabled && !autoEco)
         return;
 
-    if (activeCanaryCount >= sDungeonLeadConfig.dungeonLeadCanaryMaxConcurrent)
+    uint32 const maxConcurrent = autoEco
+        ? std::max(sDungeonLeadConfig.dungeonLeadCanaryMaxConcurrent,
+                   DungeonLead::EffectiveAutoEcosystemTargetGroups())
+        : sDungeonLeadConfig.dungeonLeadCanaryMaxConcurrent;
+    if (activeCanaryCount >= maxConcurrent)
         return;
 
-    std::unordered_set<uint32> const allowed = ParseAllowedLfgIds(sDungeonLeadConfig.dungeonLeadCanaryAllowedLfgIds);
+    bool const wildcardAll = autoEco &&
+        (sDungeonLeadConfig.dungeonLeadCanaryAllowedLfgIds.empty() ||
+         sDungeonLeadConfig.dungeonLeadCanaryAllowedLfgIds == "*");
+    std::unordered_set<uint32> allowed = ParseAllowedLfgIds(sDungeonLeadConfig.dungeonLeadCanaryAllowedLfgIds);
+    if (wildcardAll)
+    {
+        for (uint32 id : sDungeonRouteMgr.GetAllLfgIds())
+            allowed.insert(id);
+    }
     if (allowed.empty())
         return;  // safe default: nothing allowlisted, nothing ever auto-starts
 
-    Group* candidateGroup = nullptr;
-    Player* candidateTank = nullptr;
-    ObjectGuid bestGuid;  // deterministic tie-break: lowest guid wins across multiple eligible
-                          // groups spotted on the same tick, so which one gets picked is
-                          // reproducible rather than "whatever GetAllBots() iterates first"
+    uint32 const maxStartsThisPass = autoEco ? std::min<uint32>(4, maxConcurrent - activeCanaryCount) : 1;
+    std::unordered_set<uint32> startedGroupCounters;
 
-    for (auto const& [guid, bot] : sRandomPlayerbotMgr.GetAllBots())
+    for (uint32 pass = 0; pass < maxStartsThisPass; ++pass)
     {
-        if (!bot || !bot->IsInWorld())
-            continue;
-        if (!DungeonLead::InFiveMan(bot))
-            continue;
+        Group* candidateGroup = nullptr;
+        Player* candidateTank = nullptr;
+        ObjectGuid bestGuid;
 
-        Group* group = bot->GetGroup();
-        if (!group || group->GetMembersCount() != 5)
-            continue;
-        if (GroupHasRealPlayer(group))
-            continue;  // never touch a group with a real player, ever
-
-        PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
-        if (!botAI || DungeonLead::GroupInCombat(botAI))
-            continue;  // don't take over a group mid-pull
-
-        // already led by someone (this bot or another member)? skip - GuardActiveSessions already
-        // owns that session, CanaryTick has nothing to add
-        bool alreadyLed = false;
-        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        for (auto const& [guid, bot] : sRandomPlayerbotMgr.GetAllBots())
         {
-            Player* member = ref->GetSource();
-            if (member && DungeonLead::HasSession(GET_PLAYERBOT_AI(member)))
+            if (!bot || !bot->IsInWorld())
+                continue;
+            if (!DungeonLead::InFiveMan(bot))
+                continue;
+
+            Group* group = bot->GetGroup();
+            if (!group || group->GetMembersCount() != 5)
+                continue;
+            if (startedGroupCounters.count(group->GetGUID().GetCounter()))
+                continue;
+            if (GroupHasRealPlayer(group))
+                continue;  // never touch a group with a real player, ever
+
+            PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
+            if (!botAI || DungeonLead::GroupInCombat(botAI))
+                continue;  // don't take over a group mid-pull
+
+            bool alreadyLed = false;
+            for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
             {
-                alreadyLed = true;
-                break;
+                Player* member = ref->GetSource();
+                if (member && DungeonLead::HasSession(GET_PLAYERBOT_AI(member)))
+                {
+                    alreadyLed = true;
+                    break;
+                }
             }
+            if (alreadyLed)
+                continue;
+
+            uint32 const lfgId = sLFGMgr->GetDungeon(group->GetGUID(), true);
+            if (!lfgId || !allowed.count(lfgId))
+                continue;
+
+            if (candidateGroup && !(bot->GetGUID() < bestGuid))
+                continue;
+
+            Player* tank = nullptr;
+            for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+                if (Player* member = ref->GetSource(); member && PlayerbotAI::IsTank(member))
+                {
+                    tank = member;
+                    break;
+                }
+
+            candidateGroup = group;
+            candidateTank = tank ? tank : bot;
+            bestGuid = bot->GetGUID();
         }
-        if (alreadyLed)
+
+        if (!candidateGroup || !candidateTank)
+            break;
+
+        startedGroupCounters.insert(candidateGroup->GetGUID().GetCounter());
+        PlayerbotAI* tankAI = GET_PLAYERBOT_AI(candidateTank);
+        if (!tankAI)
             continue;
 
-        // only groups that queued via the real LFG tool for one of the allowlisted dungeons -
-        // never guesses at "closest route by position" the way DungeonLeadNextAction::ResolveRoute
-        // does for a manual on-foot start, since a canary session must know FOR SURE which
-        // dungeon it's testing, not infer one
-        uint32 const lfgId = sLFGMgr->GetDungeon(group->GetGUID(), true);
-        if (!lfgId || !allowed.count(lfgId))
-            continue;
-
-        if (candidateGroup && !(bot->GetGUID() < bestGuid))
-            continue;  // already have an equal-or-better (lower-guid) candidate this tick -
-                       // ObjectGuid only defines <, <=, ==, != (no >, >=), see ObjectGuid.h
-
-        Player* tank = nullptr;
-        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
-            if (Player* member = ref->GetSource(); member && PlayerbotAI::IsTank(member))
-            {
-                tank = member;
-                break;
-            }
-
-        candidateGroup = group;
-        candidateTank = tank ? tank : bot;  // no tank spec found (odd comp) - lead with whoever we found
-        bestGuid = bot->GetGUID();
+        LOG_INFO("playerbots.dungeonlead", "[DungeonLead][Canary] starting on {} (group of {})",
+                 candidateTank->GetName(), candidateGroup->GetMembersCount());
+        DungeonLead::StartSession(tankAI, candidateGroup, DungeonLeadSessionOrigin::AutoCanary,
+                                  /*master*/ nullptr, /*testMode*/ true);
     }
-
-    if (!candidateGroup || !candidateTank)
-        return;
-
-    PlayerbotAI* tankAI = GET_PLAYERBOT_AI(candidateTank);
-    if (!tankAI)
-        return;
-
-    LOG_INFO("playerbots.dungeonlead", "[DungeonLead][Canary] starting on {} (group of {})",
-             candidateTank->GetName(), candidateGroup->GetMembersCount());
-    DungeonLead::StartSession(tankAI, candidateGroup, DungeonLeadSessionOrigin::AutoCanary,
-                               /*master*/ nullptr, /*testMode*/ true);
 }
 
 // Called every world tick from PlayerbotsWorldScript::OnUpdate. Supervision and creation are two

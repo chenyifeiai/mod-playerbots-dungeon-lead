@@ -279,6 +279,18 @@ DungeonRoute const* DungeonRouteMgr::GetByLfgId(uint32 lfgId)
     return it == routes.end() ? nullptr : &it->second;
 }
 
+std::vector<uint32> DungeonRouteMgr::GetAllLfgIds()
+{
+    EnsureLoaded();
+    std::lock_guard<std::mutex> lock(mtx);
+    std::vector<uint32> ids;
+    ids.reserve(routes.size());
+    for (auto const& kv : routes)
+        ids.push_back(kv.first);
+    std::sort(ids.begin(), ids.end());
+    return ids;
+}
+
 std::vector<DungeonRoute const*> DungeonRouteMgr::GetByMap(uint32 mapId, uint32 difficulty)
 {
     EnsureLoaded();

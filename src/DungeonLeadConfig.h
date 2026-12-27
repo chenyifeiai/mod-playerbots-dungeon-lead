@@ -116,6 +116,16 @@ public:
     uint32 dungeonLeadValidationSimPlayerSeed;
     uint32 dungeonLeadValidationSimAbsenceScale;
 
+    // Autonomous Living 5-Man LFG Ecosystem (Soulcore Stage 2 - #1059 / #1062):
+    bool dungeonLeadAutoEcosystemEnabled;
+    uint32 dungeonLeadAutoEcosystemMaxGroups;
+    uint32 dungeonLeadAutoEcosystemMaxNewPerTick;
+    uint32 dungeonLeadAutoEcosystemFourthHoldSeconds;
+    uint32 dungeonLeadAutoEcosystemPeakBonusPct;
+    float dungeonLeadAutoEcosystemMaxLoad1m;
+    uint32 dungeonLeadAutoEcosystemMaxP95DiffMs;
+    uint32 dungeonLeadAutoEcosystemGoldScalePct;
+
 private:
     static uint32 Bounded(char const* key, uint32 def, uint32 lo, uint32 hi)
     {
@@ -240,6 +250,23 @@ private:
                       "using soft + 10", dungeonLeadPartyHardRange, dungeonLeadPartySoftRange);
             dungeonLeadPartyHardRange = dungeonLeadPartySoftRange + 10.0f;
         }
+
+        dungeonLeadAutoEcosystemEnabled =
+            sConfigMgr->GetOption<bool>("AiPlayerbot.DungeonLead.AutoEcosystemEnabled", false);
+        dungeonLeadAutoEcosystemMaxGroups =
+            Bounded("AiPlayerbot.DungeonLead.AutoEcosystemMaxGroups", 75, 0, 250);
+        dungeonLeadAutoEcosystemMaxNewPerTick =
+            Bounded("AiPlayerbot.DungeonLead.AutoEcosystemMaxNewPerTick", 2, 1, 10);
+        dungeonLeadAutoEcosystemFourthHoldSeconds =
+            Bounded("AiPlayerbot.DungeonLead.AutoEcosystemFourthHoldSeconds", 35, 0, 180);
+        dungeonLeadAutoEcosystemPeakBonusPct =
+            Bounded("AiPlayerbot.DungeonLead.AutoEcosystemPeakBonusPct", 20, 0, 100);
+        dungeonLeadAutoEcosystemMaxLoad1m =
+            BoundedFloat("AiPlayerbot.DungeonLead.AutoEcosystemMaxLoad1m", 7.5f, 1.0f, 64.0f);
+        dungeonLeadAutoEcosystemMaxP95DiffMs =
+            Bounded("AiPlayerbot.DungeonLead.AutoEcosystemMaxP95DiffMs", 130, 30, 1000);
+        dungeonLeadAutoEcosystemGoldScalePct =
+            Bounded("AiPlayerbot.DungeonLead.AutoEcosystemGoldScalePct", 100, 0, 200);
     }
 };
 

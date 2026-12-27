@@ -23,6 +23,7 @@
 #include "DKAiObjectContext.h"
 #include "DruidAiObjectContext.h"
 #include "DungeonLead/DungeonConeDodge.h"
+#include "DungeonLead/DungeonAutonomousEcosystem.h"
 #include "DungeonLead/DungeonEnemyCasts.h"
 #include "DungeonLead/DungeonLeadActions.h"
 #include "DungeonLead/DungeonLeadCanary.h"
@@ -298,8 +299,9 @@ namespace
 
         void OnShutdown() override { DungeonLead::FlushTelemetry(/*force*/ true); }
 
-        void OnUpdate(uint32 /*diff*/) override
+        void OnUpdate(uint32 diff) override
         {
+            DungeonLead::NoteAutonomousWorldDiff(diff);
             static bool registered = false;
             if (!registered)
             {
@@ -334,6 +336,7 @@ namespace
             DungeonLead::GuardActiveSessions();
             DungeonLead::SweepOrphanStrategies();
             DungeonLead::CanaryTick();
+            DungeonLead::AutonomousEcosystemTick();
             DungeonLead::QueueStartTick();
             DungeonLead::SimPlayersTick();
             DungeonLead::TestBotPoolTick();
@@ -353,7 +356,8 @@ namespace
     public:
         DungeonLeadPlayerScript()
             : PlayerScript("DungeonLeadPlayerScript", {PLAYERHOOK_ON_BEFORE_TELEPORT, PLAYERHOOK_ON_LOGOUT,
-                                                       PLAYERHOOK_CAN_PLAYER_USE_GROUP_CHAT})
+                                                       PLAYERHOOK_CAN_PLAYER_USE_GROUP_CHAT,
+                                                       PLAYERHOOK_ON_MONEY_CHANGED, PLAYERHOOK_ON_LOOT_ITEM})
         {
         }
 
@@ -374,6 +378,16 @@ namespace
                                     uint32 options, Unit* /*target*/) override
         {
             return DungeonLead::AllowTeleport(player, mapid, x, y, z, options);
+        }
+
+        void OnPlayerMoneyChanged(Player* player, int32& amount) override
+        {
+            DungeonLead::NoteAutonomousDungeonMoney(player, amount);
+        }
+
+        void OnPlayerLootItem(Player* player, Item* item, uint32 count, ObjectGuid /*lootguid*/) override
+        {
+            DungeonLead::NoteAutonomousDungeonLootItem(player, item, count);
         }
     };
 

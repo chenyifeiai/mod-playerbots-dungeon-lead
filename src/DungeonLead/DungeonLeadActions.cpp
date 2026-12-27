@@ -7,6 +7,7 @@
  */
 
 #include "DungeonEnemyCasts.h"
+#include "DungeonAutonomousEcosystem.h"
 #include "DungeonLeadActions.h"
 #include "DungeonLeadConfig.h"
 #include "DungeonLeadCanary.h"
@@ -4620,7 +4621,14 @@ void DungeonLead::FinishRoute(PlayerbotAI* botAI, DungeonLeadState& st, DungeonR
             DungeonLead::Stop(botAI, /*giveLeaderBack*/ true);
         }
         else if (wasTestMode || origin != DungeonLeadSessionOrigin::Manual)
+        {
+            ObjectGuid const grpGuid = (origin == DungeonLeadSessionOrigin::AutoCanary && bot->GetGroup())
+                ? bot->GetGroup()->GetGUID()
+                : ObjectGuid::Empty;
             DungeonLead::Stop(botAI, /*giveLeaderBack*/ true);
+            if (!grpGuid.IsEmpty())
+                DungeonLead::ScheduleAutonomousGroupExit(grpGuid, 15000, /*completed*/ routeDone);
+        }
     }
 }
 

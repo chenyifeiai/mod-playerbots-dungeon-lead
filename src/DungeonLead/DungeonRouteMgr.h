@@ -835,6 +835,7 @@ public:
     // out `DungeonRoute const*` into it and holding it past the lock below is safe.
     void Load();
     DungeonRoute const* GetByLfgId(uint32 lfgId);
+    std::vector<uint32> GetAllLfgIds();
     // Digest of the route table as loaded (normalized rows, load order) and its row count.
     std::string RouteDigest();
     uint32 RouteRows();
