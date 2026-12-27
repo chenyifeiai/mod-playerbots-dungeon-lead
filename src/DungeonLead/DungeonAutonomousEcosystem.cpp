@@ -845,17 +845,18 @@ void DungeonLead::AutonomousEcosystemTick()
         uint32 const aloneModPct = sPlayerbotAIConfig.BotActiveAloneSmartScale
                                        ? PlayerbotAI::AutoScaleActivity(sPlayerbotAIConfig.BotActiveAlone)
                                        : sPlayerbotAIConfig.BotActiveAlone;
+        char const* const spikeGate = PlayerbotAI::GetSmartScaleSpikeGateState();
         LOG_INFO("playerbots.dungeonlead",
                  "[DungeonLead][AutoEcosystem][Economy] window_s=300 active_groups={} active_bots={} queued_lfg_bots={} "
                  "pending_4eq1={} total_eco_bots={}/{} bg_arena_maps={} bg_arena_bots={} runs_completed={} runs_stopped={} "
                  "fifth_filled={} fifth_preempted={} real_matches={} real_4eq1_hits={} orphans_swept={} stale_lfg_swept={} "
-                 "gold_g={:.2f} gold_scale_pct={} items_looted={} load1m={:.2f} alone_mod_pct={} "
+                 "gold_g={:.2f} gold_scale_pct={} items_looted={} load1m={:.2f} alone_mod_pct={} spike_gate={} "
                  "mean_diff_ms={} p95_diff_ms={} max_diff_ms={} circuit_open={}",
                  activeTotal, activeDungeonBots, queuedLfgBots, g_pendingFifths.size(), totalEcoBots,
                  DungeonLead::EffectiveAutoEcosystemTargetBots(), bgArenaMaps, bgArenaBots, doneRuns, timeoutRuns,
                  fifthFilled, fifthPreempted, realMatches, real4eq1Hits, orphansSwept, staleQueuesSwept,
                  double(copper) / 10000.0, sDungeonLeadConfig.dungeonLeadAutoEcosystemGoldScalePct, items, load1m,
-                 aloneModPct, meanDiff, p95Diff, maxDiffWin, g_circuitOpen);
+                 aloneModPct, spikeGate, meanDiff, p95Diff, maxDiffWin, g_circuitOpen);
     }
 
     if (!sDungeonLeadConfig.dungeonLeadAutoEcosystemEnabled)
